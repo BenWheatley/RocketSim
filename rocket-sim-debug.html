@@ -173,7 +173,7 @@
 <script>
 "use strict";
 // Change this identifier on every debug-build delivery. Check the console on reload.
-const ROCKET_SIM_BUILD = '2026-12-12.3';
+const ROCKET_SIM_BUILD = '2026-12-12.4';
 console.info(`[Rocket Sim] BUILD ${ROCKET_SIM_BUILD} loaded`, {
   page: location.href, loadedAt: new Date().toISOString(),
   userAgent: navigator.userAgent
@@ -1857,7 +1857,7 @@ const WGSL_GEOM = WGSL_PARAMS + `
 /* Grid metrics, shared by the solver and the renderer: per cell the fluid volume fraction and
    the open fraction of its two plus-side faces, and per corner the radial position the mapping
    puts it at. */
-@group(1) @binding(9) var<storage, read_write> CUT : array<vec4<f32>>;
+@group(1) @binding(8) var<storage, read_write> CUT : array<vec4<f32>>;
 const FLUID  : i32 = 0;
 const WALL   : i32 = 1;
 const PLENUM : i32 = 2;
@@ -2064,11 +2064,12 @@ const WGSL_COMP = WGSL_GEOM + `
 @group(1) @binding(1) var<storage, read_write> Ub : array<vec4<f32>>;   // stage target
 @group(1) @binding(2) var<storage, read>       Da : array<f32>;         // rho*Y
 @group(1) @binding(3) var<storage, read_write> Db : array<f32>;
-@group(1) @binding(4) var<storage, read_write> Fz : array<Flux>;
-@group(1) @binding(5) var<storage, read_write> Fr : array<Flux>;
-@group(1) @binding(6) var<storage, read_write> wav : array<vec2<f32>>;
-@group(1) @binding(7) var<storage, read>       Uold : array<vec4<f32>>; // U^n for RK stage 2
-@group(1) @binding(8) var<storage, read>       Dold : array<f32>;
+/* Axial and radial face fluxes share one allocation to stay within WebGPU's
+   per-stage storage-buffer limit on implementations that expose only nine. */
+@group(1) @binding(4) var<storage, read_write> F : array<Flux>;
+@group(1) @binding(5) var<storage, read_write> wav : array<vec2<f32>>;
+@group(1) @binding(6) var<storage, read>       Uold : array<vec4<f32>>; // U^n for RK stage 2
+@group(1) @binding(7) var<storage, read>       Dold : array<f32>;
 /* The probe and force gathers read the same state but write a small result array, and they
    run once a frame rather than once a stage, so they get their own layout. */
 @group(2) @binding(0) var<storage, read_write> probeB : array<f32>;
@@ -2190,7 +2191,7 @@ fn fluxZ(@builtin(global_invocation_id) g : vec3<u32>) {
 
   let bL = blocked(max(iz - 1, 0), ir);
   let bR = blocked(min(iz, P.cells.x - 1), ir);
-  if (bL && bR) { Fz[fi] = Flux(vec4<f32>(0.0), 0.0); return; }
+  if (bL && bR) { F[fi] = Flux(vec4<f32>(0.0), 0.0); return; }
 
   var wL : Prim; var wR : Prim;
   if (bL) {                                            // wall on the left
@@ -2214,7 +2215,7 @@ fn fluxZ(@builtin(global_invocation_id) g : vec3<u32>) {
     wR = reconR(wm1, w0, wp1);
     lowMach(&wL, &wR);
   }
-  Fz[fi] = hllc(floorPrim(wL), floorPrim(wR));
+  F[fi] = hllc(floorPrim(wL), floorPrim(wR));
 }
 
 /* ---- radial faces: iz in [0, Nz), ir in [0, Nr] ---- */
@@ -2233,14 +2234,14 @@ fn fluxR(@builtin(global_invocation_id) g : vec3<u32>) {
     let nrm0 = faceArN(iz, 0);
     let wI = rotToN(Wat(iz, 0), nrm0);
     let F0 = hllc(floorPrim(reflectN(wI)), floorPrim(wI));
-    Fr[fi] = Flux(vec4<f32>(F0.f.x, F0.f.y * nrm0.x - F0.f.z * nrm0.y,
+    F[u32((P.cells.x + 1) * P.cells.y) + fi] = Flux(vec4<f32>(F0.f.x, F0.f.y * nrm0.x - F0.f.z * nrm0.y,
                             F0.f.y * nrm0.y + F0.f.z * nrm0.x, F0.f.w), F0.y);
     return;
   }
 
   let bL = blocked(iz, max(ir - 1, 0));
   let bR = blocked(iz, min(ir, P.cells.y - 1));
-  if (bL && bR) { Fr[fi] = Flux(vec4<f32>(0.0), 0.0); return; }
+  if (bL && bR) { F[u32((P.cells.x + 1) * P.cells.y) + fi] = Flux(vec4<f32>(0.0), 0.0); return; }
 
   // this face follows the mapping, so its normal is generally not the radial direction
   let nrm = faceArN(iz, ir);
@@ -2268,7 +2269,7 @@ fn fluxR(@builtin(global_invocation_id) g : vec3<u32>) {
   // rotate the momentum flux back into (z, r)
   let fz = F.f.y * nrm.x - F.f.z * nrm.y;
   let fr = F.f.y * nrm.y + F.f.z * nrm.x;
-  Fr[fi] = Flux(vec4<f32>(F.f.x, fz, fr, F.f.w), F.y);
+  F[u32((P.cells.x + 1) * P.cells.y) + fi] = Flux(vec4<f32>(F.f.x, fz, fr, F.f.w), F.y);
 }
 
 /* ---- viscous stress and conduction, central differences at cell centres ----
@@ -2345,10 +2346,10 @@ fn update(@builtin(global_invocation_id) g : vec3<u32>) {
     return;
   }
 
-  let fzL = Fz[u32(ir * (P.cells.x + 1) + iz)];
-  let fzR = Fz[u32(ir * (P.cells.x + 1) + iz + 1)];
-  let frL = Fr[u32(ir * P.cells.x + iz)];
-  let frR = Fr[u32((ir + 1) * P.cells.x + iz)];
+  let fzL = F[u32(ir * (P.cells.x + 1) + iz)];
+  let fzR = F[u32(ir * (P.cells.x + 1) + iz + 1)];
+  let frL = F[u32((P.cells.x + 1) * P.cells.y) + u32(ir * P.cells.x + iz)];
+  let frR = F[u32((P.cells.x + 1) * P.cells.y) + u32((ir + 1) * P.cells.x + iz)];
   let a0 = Wat(iz, ir);
   let w0 = a0.w; let Y0 = a0.Y;
 
@@ -2710,16 +2711,15 @@ async function compInit(){
                            buffer:{ type: ro ? 'read-only-storage' : 'storage' } });
   CP.bglF = dev.createBindGroupLayout({ entries:[
     st(0,true), st(1,false), st(2,true), st(3,false), st(4,false),
-    st(5,false), st(6,false), st(7,true), st(8,true), st(9,false) ] });
-  /* The gathers read the state and write the probe array, and nothing else. The
-     ten-storage-buffer limit applies to a whole pipeline layout, so they cannot borrow the
-     flux layout: they get one that names only what they touch. */
-  CP.bglQ = dev.createBindGroupLayout({ entries:[ st(0,true), st(2,true), st(9,false) ] });
+    st(5,false), st(6,true), st(7,true), st(8,false) ] });
+  /* The gathers read the state and write the probe array, and nothing else, so they
+     get compact layouts that name only the resources each entry point touches. */
+  CP.bglQ = dev.createBindGroupLayout({ entries:[ st(0,true), st(2,true), st(8,false) ] });
   CP.bglR2 = dev.createBindGroupLayout({ entries:[ st(0,false) ] });
   const sr = b => ({ binding:b, visibility:GPUShaderStage.FRAGMENT,
                      buffer:{ type:'read-only-storage' } });
   CP.bglS = dev.createBindGroupLayout({ entries:[ sr(0), sr(1),
-    { binding:9, visibility:GPUShaderStage.FRAGMENT, buffer:{ type:'storage' } } ] });
+    { binding:8, visibility:GPUShaderStage.FRAGMENT, buffer:{ type:'storage' } } ] });
 
   const plK = dev.createPipelineLayout({ bindGroupLayouts:[WG.bglP, CP.bglF] });
   const plQ = dev.createPipelineLayout({ bindGroupLayouts:[WG.bglP, CP.bglQ, CP.bglR2] });
@@ -2754,8 +2754,7 @@ function compAlloc(){
   B.U = [mk(nC,16), mk(nC,16), mk(nC,16)];
   B.D = [mk(nC,4),  mk(nC,4),  mk(nC,4)];
   // 32 bytes per face: the four conserved fluxes plus the species flux, padded to vec4
-  B.Fz = mk((S.Nz + 1) * S.Nr, 32);
-  B.Fr = mk(S.Nz * (S.Nr + 1), 32);
+  B.F = mk((S.Nz + 1) * S.Nr + S.Nz * (S.Nr + 1), 32);
   B.wav = mk(nC, 8);
   // (vf, +z aperture, +r aperture, corner radius), over cell corners so faces are shared
   B.cut = mk((S.Nz + 1) * (S.Nr + 1), 16);
@@ -2767,19 +2766,19 @@ function compAlloc(){
     const mkbg = (src, dst) => dev.createBindGroup({ layout:CP.bglF, entries:[
       { binding:0, resource:{ buffer:B.U[src] } }, { binding:1, resource:{ buffer:B.U[dst] } },
       { binding:2, resource:{ buffer:B.D[src] } }, { binding:3, resource:{ buffer:B.D[dst] } },
-      { binding:4, resource:{ buffer:B.Fz } },     { binding:5, resource:{ buffer:B.Fr } },
-      { binding:6, resource:{ buffer:B.wav } },    { binding:7, resource:{ buffer:B.U[a] } },
-      { binding:8, resource:{ buffer:B.D[a] } },   { binding:9, resource:{ buffer:B.cut } } ]});
+      { binding:4, resource:{ buffer:B.F } },      { binding:5, resource:{ buffer:B.wav } },
+      { binding:6, resource:{ buffer:B.U[a] } },   { binding:7, resource:{ buffer:B.D[a] } },
+      { binding:8, resource:{ buffer:B.cut } } ]});
     CP.bg.push([mkbg(a, b), mkbg(b, c)]);
   }
   CP.bgQ = [0,1,2].map(i => dev.createBindGroup({ layout:CP.bglQ, entries:[
     { binding:0, resource:{ buffer:B.U[i] } }, { binding:2, resource:{ buffer:B.D[i] } },
-    { binding:9, resource:{ buffer:B.cut } }]}));
+    { binding:8, resource:{ buffer:B.cut } }]}));
   CP.bgQ2 = dev.createBindGroup({ layout:CP.bglR2, entries:[
     { binding:0, resource:{ buffer:B.probe } }] });
   CP.bgS = [0,1,2].map(i => dev.createBindGroup({ layout:CP.bglS, entries:[
     { binding:0, resource:{ buffer:B.U[i] } }, { binding:1, resource:{ buffer:B.D[i] } },
-    { binding:9, resource:{ buffer:B.cut } } ]}));
+    { binding:8, resource:{ buffer:B.cut } } ]}));
 
   // max-reduction chain over cells
   CP.red = [];
