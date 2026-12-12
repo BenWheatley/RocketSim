@@ -173,7 +173,7 @@
 <script>
 "use strict";
 // Change this identifier on every debug-build delivery. Check the console on reload.
-const ROCKET_SIM_BUILD = '2026-12-12.5';
+const ROCKET_SIM_BUILD = '2026-12-12.6';
 console.info(`[Rocket Sim] BUILD ${ROCKET_SIM_BUILD} loaded`, {
   page: location.href, loadedAt: new Date().toISOString(),
   userAgent: navigator.userAgent
@@ -1695,11 +1695,22 @@ fn reduceMax(@builtin(global_invocation_id) g : vec3<u32>,
 `;
 
 async function wgpuInit(){
-  if (!navigator.gpu)
-    fatal('Rocket Sim needs WebGPU, and this browser does not expose navigator.gpu.\n\n' +
-          'Chrome/Edge and Safari 26+ support WebGPU on macOS. Firefox support is newer and ' +
-          'platform-limited: Apple Silicon requires macOS 26+ with Firefox 145+, or Firefox 147+ ' +
-          'on older macOS; Intel Macs are not currently supported.');
+  if (!navigator.gpu) {
+    const ua = navigator.userAgent || '';
+    const isSafari = /Safari\//.test(ua) && !/(Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS)\//.test(ua);
+    const secureNote = window.isSecureContext ? '' :
+      '\n\nWebGPU is available only in secure contexts. Open this page over HTTPS or from localhost.';
+    const message = isSafari
+      ? 'Rocket Sim needs WebGPU, but Safari has not exposed navigator.gpu.\n\n' +
+        'Important: Safari 27.2 can be installed on macOS Sequoia 15, but WebGPU in Safari ' +
+        'requires macOS Tahoe 26 or later. Updating Safari alone does not add WebGPU to macOS 15.' +
+        secureNote
+      : 'Rocket Sim needs WebGPU, but this browser does not expose navigator.gpu.\n\n' +
+        'Check that you are using a browser and operating-system combination with WebGPU enabled, ' +
+        'that hardware acceleration is available, and that this page is loaded in a secure context ' +
+        '(HTTPS or localhost).' + secureNote;
+    fatal(message);
+  }
   let ad, dev;
   try {
     ad = await navigator.gpu.requestAdapter({ powerPreference:'high-performance' });
