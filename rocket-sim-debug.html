@@ -2828,17 +2828,39 @@ function compReset(){
   const dev = WG.dev;
   packParams(0, 0.001, 0, 0);
   dev.queue.writeBuffer(WG.buf.params, 0, WG.paramHost, 0, PARAM_STRIDE);
+
+  // Seed the three ping-pong state buffers explicitly from the host. This avoids relying
+  // on a compute dispatch to initialise the very buffers used by the first solver step;
+  // it also makes reset deterministic across WebGPU implementations.
+  const E = env();
+  const nC = S.Nz * S.Nr;
+  const rho = E.rhoA, p = E.pa, u = E.vInf;
+  const gamma = E.g;
+  const ambient = new Float32Array(nC * 4);
+  const energy = p / (gamma - 1) + 0.5 * rho * u * u;
+  for (let k = 0; k < nC; k++) {
+    const q = 4 * k;
+    ambient[q] = rho;
+    ambient[q + 1] = rho * u;
+    ambient[q + 2] = 0;
+    ambient[q + 3] = energy;
+  }
+  const noSpecies = new Float32Array(nC);
+  for (let i = 0; i < 3; i++) {
+    dev.queue.writeBuffer(CP.buf.U[i], 0, ambient);
+    dev.queue.writeBuffer(CP.buf.D[i], 0, noSpecies);
+  }
+  console.info('[Rocket Sim debug] seeded initial state', {
+    cells:nC, rho, pressure:p, axialVelocity:u, totalEnergyDensity:energy,
+    gamma, stateBuffers:CP.buf.U.length
+  });
+
   const enc = dev.createCommandEncoder();
   const pass = enc.beginComputePass();
   pass.setBindGroup(0, WG.bgP, [0]);
   pass.setBindGroup(1, CP.bg[0][0]);
   pass.setPipeline(CP.pipe.geomFrac);
   pass.dispatchWorkgroups(Math.ceil(S.Nz / 8), Math.ceil(S.Nr / 8));
-  pass.setPipeline(CP.pipe.initState);
-  for (let i = 0; i < 3; i++){
-    pass.setBindGroup(1, CP.bg[i][0]);
-    pass.dispatchWorkgroups(Math.ceil(S.Nz / 8), Math.ceil(S.Nr / 8));
-  }
   pass.end();
   dev.queue.submit([enc.finish()]);
   CP.idx = 0;
