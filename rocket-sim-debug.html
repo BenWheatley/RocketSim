@@ -172,6 +172,12 @@
 
 <script>
 "use strict";
+// Change this identifier on every debug-build delivery. Check the console on reload.
+const ROCKET_SIM_BUILD = '2026-12-12.3';
+console.info(`[Rocket Sim] BUILD ${ROCKET_SIM_BUILD} loaded`, {
+  page: location.href, loadedAt: new Date().toISOString(),
+  userAgent: navigator.userAgent
+});
 /* ==========================================================================
    Rocket Sim: axisymmetric compressible flow around a rocket's aft end.
    --------------------------------------------------------------------------
@@ -2991,7 +2997,7 @@ function diagnoseWaveFailure(gen, stateIdx, reduced){
         `first invalid conservative-state cell: ${cell(badState)}; ${sample(badState)}`,
         `non-finite state cells=${nonFiniteState}; rho<=0 cells=${nonPositiveRho}`,
         `min rho=${minRho}; min internal-energy density=${minInternal}; max finite wave speed=${maxWave}`,
-        `grid=${S.Nz} x ${S.Nr}; simulated time=${S.t} ms`,
+        `build=${ROCKET_SIM_BUILD}; grid=${S.Nz} x ${S.Nr}; simulated time=${S.t} ms`,
         `browser=${navigator.userAgent}`
       ].join('\n');
       console.error('[Rocket Sim debug] wave-speed failure\n'+report);
