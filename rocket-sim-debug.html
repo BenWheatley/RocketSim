@@ -173,7 +173,7 @@
 <script>
 "use strict";
 // Change this identifier on every debug-build delivery. Check the console on reload.
-const ROCKET_SIM_BUILD = '2026-12-12.4';
+const ROCKET_SIM_BUILD = '2026-12-12.5';
 console.info(`[Rocket Sim] BUILD ${ROCKET_SIM_BUILD} loaded`, {
   page: location.href, loadedAt: new Date().toISOString(),
   userAgent: navigator.userAgent
@@ -2265,11 +2265,11 @@ fn fluxR(@builtin(global_invocation_id) g : vec3<u32>) {
     wR = reconR(wm1, w0, wp1);
     lowMach(&wL, &wR);
   }
-  let F = hllc(floorPrim(wL), floorPrim(wR));
+  let faceFlux = hllc(floorPrim(wL), floorPrim(wR));
   // rotate the momentum flux back into (z, r)
-  let fz = F.f.y * nrm.x - F.f.z * nrm.y;
-  let fr = F.f.y * nrm.y + F.f.z * nrm.x;
-  F[u32((P.cells.x + 1) * P.cells.y) + fi] = Flux(vec4<f32>(F.f.x, fz, fr, F.f.w), F.y);
+  let fz = faceFlux.f.y * nrm.x - faceFlux.f.z * nrm.y;
+  let fr = faceFlux.f.y * nrm.y + faceFlux.f.z * nrm.x;
+  F[u32((P.cells.x + 1) * P.cells.y) + fi] = Flux(vec4<f32>(faceFlux.f.x, fz, fr, faceFlux.f.w), faceFlux.y);
 }
 
 /* ---- viscous stress and conduction, central differences at cell centres ----
