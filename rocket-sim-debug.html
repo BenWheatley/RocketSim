@@ -173,7 +173,7 @@
 <script>
 "use strict";
 // Change this identifier on every debug-build delivery. Check the console on reload.
-const ROCKET_SIM_BUILD = '2026-12-12.6';
+const ROCKET_SIM_BUILD = '2026-12-12.7';
 console.info(`[Rocket Sim] BUILD ${ROCKET_SIM_BUILD} loaded`, {
   page: location.href, loadedAt: new Date().toISOString(),
   userAgent: navigator.userAgent
@@ -1703,12 +1703,13 @@ async function wgpuInit(){
     const message = isSafari
       ? 'Rocket Sim needs WebGPU, but Safari has not exposed navigator.gpu.\n\n' +
         'Important: Safari 27.2 can be installed on macOS Sequoia 15, but WebGPU in Safari ' +
-        'requires macOS Tahoe 26 or later. Updating Safari alone does not add WebGPU to macOS 15.' +
-        secureNote
+        'requires macOS Tahoe 26 or later. Updating Safari alone does not add WebGPU to macOS 15.\n\n' +
+        'On macOS 15, try a current version of Google Chrome or Firefox instead; both support WebGPU on this OS. ' +
+        'Make sure hardware acceleration is enabled.' + secureNote
       : 'Rocket Sim needs WebGPU, but this browser does not expose navigator.gpu.\n\n' +
         'Check that you are using a browser and operating-system combination with WebGPU enabled, ' +
         'that hardware acceleration is available, and that this page is loaded in a secure context ' +
-        '(HTTPS or localhost).' + secureNote;
+        '(HTTPS or localhost). On macOS 15, current Google Chrome and Firefox are alternatives to Safari.' + secureNote;
     fatal(message);
   }
   let ad, dev;
